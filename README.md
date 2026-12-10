@@ -29,5 +29,5 @@ npm run check -- --site https://your-test.vercel.app --write-key <key> --burst
 ```
 
 The first run proves the proxy works without raising the untrusted warning; the second adds the
-forged-header checks against graytower.app; the third hits the per-visitor rate limit while you
+forged-header checks against graytower.app; the third hits the per-visitor rate limit (in parallel, within one minute) while you
 visit the site from another network. Each run ends with what to confirm in the dashboard.

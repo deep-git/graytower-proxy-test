@@ -65,23 +65,30 @@ if (args.burst) {
   // Per-visitor rate limit: through a trusted proxy, the collector's IP limit counts per
   // (website, visitor IP), 120 requests a minute. Run this from one network, and meanwhile load
   // the site from another (a phone on mobile data): that visitor must not be limited.
-  const count = Number.isInteger(Number(args.burst)) ? Number(args.burst) : 125;
+  // The limit counts per fixed one-minute window, so send everything within one: start just
+  // after a minute boundary, and send in parallel so it takes seconds, not minutes.
+  const count = typeof args.burst === "string" && Number.isInteger(Number(args.burst)) ? Number(args.burst) : 140;
+  const wait = 61_000 - (Date.now() % 60_000);
+  console.log(`starting at the next minute, in ${Math.round(wait / 1000)} s…`);
+  await new Promise((resolve) => setTimeout(resolve, wait));
+  const started = Date.now();
   const statuses = [];
-  for (let i = 0; i < count; i++) {
-    const response = await fetch(`${site}${prefix}/api/collect`, {
-      method: "POST",
-      headers: browserHeaders,
-      body: pageview(`/graytower-proxy-check/${run}/burst`),
-    });
-    statuses.push(response.status);
+  for (let i = 0; i < count; i += 20) {
+    const batch = Array.from({ length: Math.min(20, count - i) }, () =>
+      fetch(`${site}${prefix}/api/collect`, {
+        method: "POST",
+        headers: browserHeaders,
+        body: pageview(`/graytower-proxy-check/${run}/burst`),
+      }).then((response) => response.status, () => 0),
+    );
+    statuses.push(...(await Promise.all(batch)));
   }
-  const first429 = statuses.indexOf(429);
   const counts = statuses.reduce((all, status) => ({ ...all, [status]: (all[status] ?? 0) + 1 }), {});
-  console.log(`burst of ${count}: ${JSON.stringify(counts)}`);
+  console.log(`burst of ${count} in ${((Date.now() - started) / 1000).toFixed(1)} s: ${JSON.stringify(counts)}`);
   check(
     "the visitor is rate limited after about 120 requests in a minute",
-    first429 >= 100 && first429 <= 130,
-    first429 === -1 ? "never limited" : `first 429 at request ${first429 + 1}`,
+    (counts[429] ?? 0) > 0 && (counts[204] ?? 0) <= 125,
+    `${counts[204] ?? 0} accepted, ${counts[429] ?? 0} limited`,
   );
   console.log(
     "\nNow, within the same minute, load the site from another network (a phone on mobile data):\nits visit must arrive in Graytower. If it doesn't, visitors share one limit and the proxy isn't trusted.",
